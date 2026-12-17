@@ -1,3 +1,5 @@
+import { handleStaticFallback } from './localFallback';
+
 const TOKEN_KEY = 'uxaudit_token';
 const USER_KEY = 'uxaudit_user';
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
@@ -37,14 +39,25 @@ async function request(path, options = {}) {
   }
 
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  const res = await fetch(url, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.detail || `Request failed (${res.status})`);
-    err.status = res.status;
+  try {
+    const res = await fetch(url, { ...options, headers });
+    // On static hosts (e.g. Cloudflare Workers without VITE_API_BASE), POST/PATCH/DELETE return 405
+    if (res.status === 405 && !API_BASE) {
+      return await handleStaticFallback(path, options);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.detail || `Request failed (${res.status})`);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  } catch (err) {
+    if (!API_BASE && (err.name === 'TypeError' || err.status === 405 || err.status === 502)) {
+      return await handleStaticFallback(path, options);
+    }
     throw err;
   }
-  return data;
 }
 
 export const api = {

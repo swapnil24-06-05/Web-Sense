@@ -38,11 +38,19 @@ async function request(path, options = {}) {
     headers['Content-Type'] = 'application/json';
   }
 
+  const isStaticHost =
+    !API_BASE &&
+    typeof window !== 'undefined' &&
+    !['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  if (isStaticHost) {
+    return await handleStaticFallback(path, options);
+  }
+
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   try {
     const res = await fetch(url, { ...options, headers });
-    // On static hosts (e.g. Cloudflare Workers without VITE_API_BASE), POST/PATCH/DELETE return 405
-    if (res.status === 405 && !API_BASE) {
+    if ((res.status === 405 || res.status === 404) && !API_BASE) {
       return await handleStaticFallback(path, options);
     }
     const data = await res.json().catch(() => ({}));

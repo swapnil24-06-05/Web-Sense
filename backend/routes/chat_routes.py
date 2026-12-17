@@ -1,8 +1,13 @@
+import os
 from typing import Optional
+import httpx
+from dotenv import load_dotenv
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from auth import get_current_user
 from database import db_session
+
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
 
 router = APIRouter(prefix="/api/chat", tags=["Leo Assistant"])
 
@@ -14,7 +19,7 @@ class ChatRequest(BaseModel):
 
 
 @router.post("")
-def chat_with_leo(body: ChatRequest, user: dict = Depends(get_current_user)):
+async def chat_with_leo(body: ChatRequest, user: dict = Depends(get_current_user)):
     msg = body.message.strip()
     q = msg.lower()
 
@@ -53,6 +58,40 @@ def chat_with_leo(body: ChatRequest, user: dict = Depends(get_current_user)):
 
     first_name = (user.get("name") or "there").split()[0]
     actions = []
+
+    # Try live Gemini model if GEMINI_API_KEY is configured in backend/.env
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if gemini_key:
+        context_note = (
+            f"User: {first_name}. Total audits: {eval_count}, Avg UX score: {avg_score}/100, Total issues: {total_issues}. "
+            + (f"Latest audit: '{ev_ref['title']}' ({ev_ref['overall_score']}/100). " if ev_ref else "No audits yet. ")
+            + (f"Top priority issue: '{top_issue['title']}' - {top_issue['suggested_fix']}" if top_issue else "")
+        )
+        system_prompt = (
+            "You are Leo, a concise, helpful UI/UX assistant inside the WebSense platform. "
+            "Answer in 2-4 clear sentences using plain English. Ground your answer in this user's live workspace context:\n"
+            + context_note
+        )
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                r = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}",
+                    json={
+                        "contents": [{"parts": [{"text": f"{system_prompt}\n\nUser question: {msg}"}]}],
+                        "generationConfig": {"maxOutputTokens": 220, "temperature": 0.4},
+                    },
+                )
+                if r.status_code == 200:
+                    data = r.json()
+                    text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    if text:
+                        if ev_ref:
+                            actions = [{"label": "Open Full Report", "report_id": ev_ref["id"]}]
+                        else:
+                            actions = [{"label": "Start New Scan", "tab": "new"}]
+                        return {"reply": text, "actions": actions, "model": "gemini-2.0-flash"}
+        except Exception:
+            pass
 
     if any(w in q for w in ("hello", "hi", "hey", "who are you", "good morning", "good afternoon", "good evening")):
         reply = (

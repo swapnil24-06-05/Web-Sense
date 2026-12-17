@@ -1,0 +1,13 @@
+# Python
+backend/.venv/
+**/__pycache__/
+*.pyc
+backend/data/*.db
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+.env
+*.log
